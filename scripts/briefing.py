@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""
+Davao briefing bot — runs the morning news briefing and NBA final alerts.
+Usage:
+    python briefing.py morning   # weather + politics + national + local (Davao)
+    python briefing.py nba        # push each newly-completed NBA final once
+
+Config comes from environment variables:
+    TELEGRAM_BOT_TOKEN   (required)
+    TELEGRAM_CHAT_ID     (required)
+
+NBA state (already-sent game ids) is persisted to nba_state.json so the
+workflow can commit it back to the repo between runs.
+"""
+
+import json
+import os
+import re
+import sys
+import urllib.request
+import urllib.parse
+from datetime import datetime, timezone, timedelta
+from xml.etree import ElementTree as ET
+
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+STATE_FILE = os.path.join(os.path.dirname(__file__), "..", "nba_state.json")
+
+PHT = timezone(timedelta(hours=8))
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+
+FEEDS = {
+    "Rappler": "https://www.rappler.com/feed/",
+    "Inquirer": "https://www.inquirer.net/feed",
+    "Interaksyon": "https://www.interaksyon.com/feed/",
+    "Davao Today": "https://davaotoday.com/feed/",
+}
+
+POL_RE = re.compile(
+    r"politic|senat|congress|presiden|marcos|duterte|impeach|bill|diplom|"
+    r"china|sea|ruling|court|election|house|speaker|vice president|icc",
+    re.I,
+)
+
+
+def http_get(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def http_json(url, headers=None):
+    return json.loads(http_get(url, headers))
+
+
+def telegram(text):
+    if not TOKEN or not CHAT:
+        print("Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID", file=sys.stderr)
+        sys.exit(1)
+    payload = json.dumps(
+        {
+            "chat_id": CHAT,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def esc(s):
+    return (
+        str(s)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def parse_rss(xml):
+    items = []
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return items
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        title = re.sub(r"\s+", " ", title)
+        if title:
+            items.append({"title": title, "link": link})
+    return items
+
+
+def grab(url):
+    try:
+        return parse_rss(http_get(url))
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------- morning
+def run_morning():
+    data = {name: grab(url) for name, url in FEEDS.items()}
+
+    weather = None
+    try:
+        geo = http_json(
+            "https://geocoding-api.open-meteo.com/v1/search?name=Davao%20City&count=1"
+        )
+        loc = geo["results"][0]
+        weather = http_json(
+            "https://api.open-meteo.com/v1/forecast?"
+            f"latitude={loc['latitude']}&longitude={loc['longitude']}"
+            "&current=temperature_2m,relative_humidity_2m"
+            "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+            "&timezone=Asia/Manila&forecast_days=1"
+        )
+    except Exception:
+        weather = None
+
+    local = data.get("Davao Today", [])
+    national_all = [i for name, items in data.items() if name != "Davao Today" for i in items]
+    pol = [i for i in national_all if POL_RE.search(i["title"])]
+    pol_titles = {i["title"] for i in pol}
+    national = [i for i in national_all if i["title"] not in pol_titles]
+
+    def line(i):
+        return f"\u2022 <a href=\"{esc(i['link'] or '#')}\">{esc(i['title'])}</a>"
+
+    def block(items, n, empty):
+        return "\n".join(line(i) for i in items[:n]) or f"<i>{empty}</i>"
+
+    now = datetime.now(PHT)
+    date_str = f"{now.strftime('%A, %b')} {now.day}"
+
+    msg = f"<b>\u2600\ufe0f Good morning \u2014 Davao City</b>\n<i>{esc(date_str)} \u00b7 6:00 AM PHT</i>\n"
+
+    if weather and weather.get("current"):
+        c = weather["current"]
+        d = weather["daily"]
+        msg += (
+            f"\n\n<b>WEATHER</b>\nNow {c['temperature_2m']}\u00b0C, "
+            f"humidity {c['relative_humidity_2m']}%.\n"
+            f"High {d['temperature_2m_max'][0]}\u00b0 / Low {d['temperature_2m_min'][0]}\u00b0.\n"
+            f"Rain chance: {d['precipitation_probability_max'][0]}%."
+        )
+
+    msg += "\n\n<b>POLITICS</b>\n" + block(pol, 3, "No major political headlines today.")
+    msg += "\n\n<b>NATIONAL</b>\n" + block(national, 4, "No major national headlines today.")
+    msg += "\n\n<b>LOCAL \u2014 DAVAO</b>\n" + block(local, 3, "No local headlines today.")
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today</i>"
+
+    if len(msg) > 4000:
+        msg = msg[:3990] + "\u2026"
+
+    telegram(msg)
+    print("morning briefing sent")
+
+
+# ---------------------------------------------------------------- nba
+def load_state():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return set(json.load(f))
+    except Exception:
+        return set()
+
+
+def save_state(ids):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(sorted(ids)[-300:], f)
+
+
+def run_nba():
+    board = http_json(
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+        headers={"User-Agent": UA},
+    )
+    events = board.get("events", [])
+
+    # First ever run: seed silently so we don't dump old results.
+    if not os.path.exists(STATE_FILE):
+        seed = {
+            e["id"]
+            for e in events
+            if e.get("status", {}).get("type", {}).get("completed")
+        }
+        save_state(seed)
+        print("nba state seeded")
+        return
+
+    sent = load_state()
+    finals = []
+    for e in events:
+        status = e.get("status", {}).get("type", {})
+        if not status.get("completed") or e["id"] in sent:
+            continue
+        comp = (e.get("competitions") or [{}])[0].get("competitors", [])
+        away = next((c for c in comp if c.get("homeAway") == "away"), None)
+        home = next((c for c in comp if c.get("homeAway") == "home"), None)
+        if not away or not home:
+            continue
+        a, h = float(away["score"]), float(home["score"])
+        winner, loser = (away, home) if a > h else (home, away)
+        ot = ""
+        if re.search(r"OT", status.get("name", ""), re.I):
+            ot = " (" + status.get("name", "").replace("STATUS_", "") + ")"
+        link = (e.get("links") or [{}])[0].get("href", "")
+        text = (
+            f"\U0001F3C0 <b>FINAL{ot}</b>\n"
+            f"{esc(winner['team']['displayName'])} <b>{winner['score']}</b> \u2014 "
+            f"{esc(loser['team']['displayName'])} {loser['score']}\n{link}"
+        )
+        finals.append((e["id"], text))
+        sent.add(e["id"])
+
+    for _id, text in finals:
+        telegram(text)
+
+    if finals:
+        save_state(sent)
+    print(f"nba finals sent: {len(finals)}")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "morning":
+        run_morning()
+    elif cmd == "nba":
+        run_nba()
+    else:
+        print("usage: briefing.py [morning|nba]", file=sys.stderr)
+        sys.exit(2)
