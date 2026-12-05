@@ -1,0 +1,21 @@
+name: Sunday Digest
+
+on:
+  schedule:
+    # 00:00 UTC Sunday = 8:00 AM PHT (Asia/Manila, UTC+8)
+    - cron: "0 0 * * 0"
+  workflow_dispatch: {}
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Send Sunday digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/briefing.py sunday

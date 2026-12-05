@@ -343,12 +343,91 @@ def run_nba():
     print(f"nba finals sent: {len(finals)}")
 
 
+# ---------------------------------------------------------------- sunday digest
+def run_sunday():
+    data = {name: grab(url) for name, url in FEEDS.items()}
+    ai = [i for name, url in AI_FEEDS.items() for i in grab(url)]
+
+    # Weekend / next-days weather outlook
+    outlook = None
+    try:
+        geo = http_json(
+            "https://geocoding-api.open-meteo.com/v1/search?name=Davao%20City&count=1"
+        )
+        loc = geo["results"][0]
+        outlook = http_json(
+            "https://api.open-meteo.com/v1/forecast?"
+            f"latitude={loc['latitude']}&longitude={loc['longitude']}"
+            "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+            "&timezone=Asia/Manila&forecast_days=3"
+        )
+    except Exception:
+        outlook = None
+
+    local = data.get("Davao Today", [])
+    national_all = [i for name, items in data.items() if name != "Davao Today" for i in items]
+    pol = [i for i in national_all if POL_RE.search(i["title"])]
+    pol_titles = {i["title"] for i in pol}
+    national = [i for i in national_all if i["title"] not in pol_titles]
+
+    # De-dupe across everything for the "top stories" and "worth a read" pools
+    seen = set()
+    top_pool = []
+    for i in pol + national + ai:
+        if i["title"] in seen:
+            continue
+        seen.add(i["title"])
+        top_pool.append(i)
+    reads_pool = [i for i in local if i["title"] not in seen]
+
+    def line(i):
+        return f"\u2022 <a href=\"{esc(i['link'] or '#')}\">{esc(i['title'])}</a>"
+
+    def block(items, n, empty):
+        return "\n".join(line(i) for i in items[:n]) or f"<i>{empty}</i>"
+
+    now = datetime.now(PHT)
+    date_str = f"{now.strftime('%A, %b')} {now.day}"
+
+    msg = f"<b>\U0001F4F0 Sunday Digest \u2014 Week in Review</b>\n<i>{esc(date_str)} \u00b7 8:00 AM PHT</i>\n"
+
+    if outlook and outlook.get("daily"):
+        d = outlook["daily"]
+        days = []
+        for idx in range(len(d["time"])):
+            try:
+                day = datetime.strptime(d["time"][idx], "%Y-%m-%d").strftime("%a")
+            except Exception:
+                day = d["time"][idx]
+            days.append(
+                f"{day} {d['temperature_2m_max'][idx]}\u00b0/{d['temperature_2m_min'][idx]}\u00b0 "
+                f"({d['precipitation_probability_max'][idx]}% rain)"
+            )
+        msg += "\n\n<b>OUTLOOK</b>\n" + "\n".join(days)
+
+    markets = build_markets()
+    if markets:
+        msg += "\n\n<b>MARKETS</b>\n" + markets
+
+    msg += "\n\n<b>TOP STORIES THIS WEEK</b>\n" + block(top_pool, 9, "No major stories this week.")
+    msg += "\n\n<b>WORTH A READ</b>\n" + block(reads_pool, 3, "Nothing long-form this week.")
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch, VentureBeat, MIT Tech Review, The Verge</i>"
+
+    if len(msg) > 4000:
+        msg = msg[:3990] + "\u2026"
+
+    telegram(msg)
+    print("sunday digest sent")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "morning":
         run_morning()
     elif cmd == "nba":
         run_nba()
+    elif cmd == "sunday":
+        run_sunday()
     else:
-        print("usage: briefing.py [morning|nba]", file=sys.stderr)
+        print("usage: briefing.py [morning|nba|sunday]", file=sys.stderr)
         sys.exit(2)
