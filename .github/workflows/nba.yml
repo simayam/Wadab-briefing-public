@@ -1,4 +1,4 @@
-name: NBA Results
+name: NBA Game Final Scores
 
 on:
   schedule:
