@@ -4,8 +4,9 @@ Always-on daily news briefing + NBA final alerts delivered to Telegram.
 Runs in the cloud on **GitHub Actions** — your laptop can be off.
 
 - **Morning briefing** — every day at **6:00 AM PHT**: Davao City weather,
-  politics, national, and local news, each headline linking to the full article.
-  Sources: Rappler, Inquirer, Interaksyon, Davao Today.
+  politics, national, AI, and local news, each headline linking to the full article.
+  Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch AI,
+  VentureBeat AI, MIT Technology Review AI, The Verge AI.
 - **NBA results** — every **3–5 minutes** during game windows (8 AM–11 PM PHT),
   one card per game the moment it goes final, with a link to the full game.
 

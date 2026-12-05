@@ -36,6 +36,13 @@ FEEDS = {
     "Davao Today": "https://davaotoday.com/feed/",
 }
 
+AI_FEEDS = {
+    "TechCrunch AI": "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "VentureBeat AI": "https://venturebeat.com/category/ai/feed/",
+    "MIT Tech Review AI": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+    "The Verge AI": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+}
+
 POL_RE = re.compile(
     r"politic|senat|congress|presiden|marcos|duterte|impeach|bill|diplom|"
     r"china|sea|ruling|court|election|house|speaker|vice president|icc",
@@ -90,9 +97,23 @@ def parse_rss(xml):
         root = ET.fromstring(xml)
     except ET.ParseError:
         return items
+    # RSS 2.0 <item>
     for item in root.iter("item"):
         title = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
+        title = re.sub(r"\s+", " ", title)
+        if title:
+            items.append({"title": title, "link": link})
+    # Atom <entry>
+    ATOM = "{http://www.w3.org/2005/Atom}"
+    for entry in root.iter(ATOM + "entry"):
+        title = (entry.findtext(ATOM + "title") or "").strip()
+        link = ""
+        for l in entry.findall(ATOM + "link"):
+            href = l.get("href")
+            if href:
+                link = href
+                break
         title = re.sub(r"\s+", " ", title)
         if title:
             items.append({"title": title, "link": link})
@@ -109,6 +130,7 @@ def grab(url):
 # ---------------------------------------------------------------- morning
 def run_morning():
     data = {name: grab(url) for name, url in FEEDS.items()}
+    ai = [i for name, url in AI_FEEDS.items() for i in grab(url)]
 
     weather = None
     try:
@@ -155,8 +177,9 @@ def run_morning():
 
     msg += "\n\n<b>POLITICS</b>\n" + block(pol, 3, "No major political headlines today.")
     msg += "\n\n<b>NATIONAL</b>\n" + block(national, 4, "No major national headlines today.")
+    msg += "\n\n<b>AI NEWS</b>\n" + block(ai, 3, "No major AI headlines today.")
     msg += "\n\n<b>LOCAL \u2014 DAVAO</b>\n" + block(local, 3, "No local headlines today.")
-    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today</i>"
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch, VentureBeat, MIT Tech Review, The Verge</i>"
 
     if len(msg) > 4000:
         msg = msg[:3990] + "\u2026"
