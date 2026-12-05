@@ -43,6 +43,22 @@ AI_FEEDS = {
     "The Verge AI": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
 }
 
+# Markets ticker configuration
+US_TECH = [
+    ("AAPL", "AAPL"),
+    ("MSFT", "MSFT"),
+    ("NVDA", "NVDA"),
+    ("AMZN", "AMZN"),
+    ("META", "META"),
+]
+CHINA_TECH = [
+    ("0700.HK", "Tencent"),
+    ("9988.HK", "Alibaba"),
+    ("9618.HK", "JD"),
+    ("1810.HK", "Xiaomi"),
+]
+GOLD_SYMBOL = "GC=F"
+
 POL_RE = re.compile(
     r"politic|senat|congress|presiden|marcos|duterte|impeach|bill|diplom|"
     r"china|sea|ruling|court|election|house|speaker|vice president|icc",
@@ -127,6 +143,75 @@ def grab(url):
         return []
 
 
+def yahoo_quote(symbol):
+    try:
+        q = urllib.parse.quote(symbol)
+        data = http_json(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{q}?interval=1d&range=1d"
+        )
+        meta = data["chart"]["result"][0]["meta"]
+        return meta.get("regularMarketPrice")
+    except Exception:
+        return None
+
+
+def crypto_prices():
+    try:
+        return http_json(
+            "https://api.coingecko.com/api/v3/simple/price?"
+            "ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"
+        )
+    except Exception:
+        return {}
+
+
+def fmt_price(x):
+    if x is None:
+        return "\u2014"
+    if x >= 1000:
+        return f"{x:,.0f}"
+    return f"{x:,.2f}"
+
+
+def build_markets():
+    lines = []
+    crypto = crypto_prices()
+    btc = crypto.get("bitcoin", {})
+    eth = crypto.get("ethereum", {})
+    if btc or eth:
+        seg = []
+        if btc:
+            chg = btc.get("usd_24h_change")
+            chg_s = f" ({chg:+.1f}%)" if chg is not None else ""
+            seg.append(f"BTC ${fmt_price(btc.get('usd'))}{chg_s}")
+        if eth:
+            chg = eth.get("usd_24h_change")
+            chg_s = f" ({chg:+.1f}%)" if chg is not None else ""
+            seg.append(f"ETH ${fmt_price(eth.get('usd'))}{chg_s}")
+        if seg:
+            lines.append("Crypto: " + " \u00b7 ".join(seg))
+
+    gold = yahoo_quote(GOLD_SYMBOL)
+    if gold is not None:
+        lines.append(f"Gold: ${fmt_price(gold)}/oz")
+
+    us = []
+    for sym, label in US_TECH:
+        p = yahoo_quote(sym)
+        us.append(f"{label} {fmt_price(p)}")
+    if any(v != "\u2014" for v in us):
+        lines.append("US Tech: " + " \u00b7 ".join(us))
+
+    cn = []
+    for sym, label in CHINA_TECH:
+        p = yahoo_quote(sym)
+        cn.append(f"{label} {fmt_price(p)}")
+    if any(v != "\u2014" for v in cn):
+        lines.append("China Tech: " + " \u00b7 ".join(cn))
+
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- morning
 def run_morning():
     data = {name: grab(url) for name, url in FEEDS.items()}
@@ -174,6 +259,11 @@ def run_morning():
             f"High {d['temperature_2m_max'][0]}\u00b0 / Low {d['temperature_2m_min'][0]}\u00b0.\n"
             f"Rain chance: {d['precipitation_probability_max'][0]}%."
         )
+
+    markets = build_markets()
+
+    if markets:
+        msg += "\n\n<b>MARKETS</b>\n" + markets
 
     msg += "\n\n<b>POLITICS</b>\n" + block(pol, 3, "No major political headlines today.")
     msg += "\n\n<b>NATIONAL</b>\n" + block(national, 4, "No major national headlines today.")
