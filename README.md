@@ -9,7 +9,10 @@ Runs in the cloud on **GitHub Actions** — your laptop can be off.
   Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch AI,
   VentureBeat AI, MIT Technology Review AI, The Verge AI; market data from
   Yahoo Finance and CoinGecko.
-- **NBA results** — every **3–5 minutes** during game windows (8 AM–11 PM PHT),
+- **Sunday Digest** — every **Sunday at 8:00 AM PHT**: a week-in-review with a
+  3-day weather outlook, markets snapshot, top stories of the week, and weekend
+  reads. Arrives in addition to the regular morning briefing.
+- **NBA Game Final Scores** — every **3–5 minutes** during game windows (8 AM–11 PM PHT),
   one card per game the moment it goes final, with a link to the full game.
 
 ---
@@ -67,5 +70,6 @@ That's it — it now runs 24/7, laptop off or not.
 ## Files
 - `scripts/briefing.py` — all the logic (stdlib only, no dependencies)
 - `.github/workflows/morning.yml` — daily 6:00 AM PHT
+- `.github/workflows/sunday.yml` — Sundays 8:00 AM PHT (week in review)
 - `.github/workflows/nba.yml` — every 5 min during game windows
 - `nba_state.json` — tracks sent games (auto-managed)
