@@ -4,10 +4,12 @@ Always-on daily news briefing + NBA final alerts delivered to Telegram.
 Runs in the cloud on **GitHub Actions** — your laptop can be off.
 
 - **Morning briefing** — every day at **6:00 AM PHT**: Davao City weather,
-  a markets ticker (crypto, gold, US & China tech stocks), politics, national,
-  AI, and local news, each headline linking to the full article.
-  Sources: Rappler, Inquirer, Interaksyon, Davao Today, Hacker News,
-  MIT Technology Review, Medium; market data from Yahoo Finance and CoinGecko.
+  a markets ticker (crypto and gold), politics, national, AI, and local news,
+  each headline linking to the full article.
+  AI news prioritises Hermes agent, n8n, OpenCode, and Chinese open-weight
+  frontier models (via Google News), then Hacker News, MIT Technology Review,
+  and Medium; local news from Davao Today with MindaNews as fallback;
+  market data from Yahoo Finance and CoinGecko.
 - **Sunday Digest** — every **Sunday at 8:00 AM PHT**: a week-in-review with a
   3-day weather outlook, markets snapshot, top stories of the week, and weekend
   reads. Arrives in addition to the regular morning briefing.

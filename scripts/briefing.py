@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Davao briefing bot — runs the morning news briefing and NBA final alerts.
+Davao briefing bot â€” runs the morning news briefing and NBA final alerts.
 Usage:
     python briefing.py morning   # weather + politics + national + local (Davao)
     python briefing.py nba        # push each newly-completed NBA final once
@@ -34,7 +34,10 @@ FEEDS = {
     "Inquirer": "https://www.inquirer.net/feed",
     "Interaksyon": "https://www.interaksyon.com/feed/",
     "Davao Today": "https://davaotoday.com/feed/",
+    "MindaNews": "https://mindanews.com/feed/",
 }
+
+LOCAL_FEEDS = ("Davao Today", "MindaNews")
 
 AI_FEEDS = {
     "Hacker News": "https://news.ycombinator.com/rss",
@@ -42,20 +45,21 @@ AI_FEEDS = {
     "Medium AI": "https://medium.com/feed/tag/artificial-intelligence",
 }
 
+# Priority AI topics: searched on Google News and shown before general AI news.
+AI_PRIORITY_FEEDS = {
+    "Hermes agent": "https://news.google.com/rss/search?q=%22Hermes%22+AI+agent+when:7d&hl=en-US&gl=US&ceid=US:en",
+    "n8n": "https://news.google.com/rss/search?q=n8n+automation+when:7d&hl=en-US&gl=US&ceid=US:en",
+    "OpenCode": "https://news.google.com/rss/search?q=OpenCode+AI+coding+when:7d&hl=en-US&gl=US&ceid=US:en",
+    "Chinese open-weight AI": "https://news.google.com/rss/search?q=Chinese+open-weight+AI+model+when:7d&hl=en-US&gl=US&ceid=US:en",
+}
+
+AI_PRIORITY_RE = re.compile(
+    r"\bhermes\b|\bn8n\b|\bopencode\b|deepseek|qwen|\bkimi\b|moonshot|zhipu|\bglm\b|minimax|"
+    r"open[- ]?weight|chinese (?:ai|model|llm|lab|startup)",
+    re.I,
+)
+
 # Markets ticker configuration
-US_TECH = [
-    ("AAPL", "AAPL"),
-    ("MSFT", "MSFT"),
-    ("NVDA", "NVDA"),
-    ("AMZN", "AMZN"),
-    ("META", "META"),
-]
-CHINA_TECH = [
-    ("0700.HK", "Tencent"),
-    ("9988.HK", "Alibaba"),
-    ("9618.HK", "JD"),
-    ("1810.HK", "Xiaomi"),
-]
 GOLD_SYMBOL = "GC=F"
 
 POL_RE = re.compile(
@@ -153,6 +157,48 @@ def grab_mixed(feeds, per_feed=3):
     return out
 
 
+def local_headlines(data):
+    """Davao Today + MindaNews fallback, de-duplicated by title."""
+    seen, out = set(), []
+    for name in LOCAL_FEEDS:
+        for item in data.get(name, []):
+            if item["title"] in seen:
+                continue
+            seen.add(item["title"])
+            out.append(item)
+    return out
+
+
+def grab_ai(limit=4):
+    """AI headlines with priority topics (Hermes, n8n, OpenCode, Chinese
+    open-weight models) ranked first, round-robin across sources."""
+    seen = set()
+
+    def dedupe(items):
+        fresh = []
+        for item in items:
+            title = (item.get("title") or "").strip()
+            key = title.lower()
+            if not title or key in seen:
+                continue
+            seen.add(key)
+            fresh.append(item)
+        return fresh
+
+    priority_lists = [grab(url) for url in AI_PRIORITY_FEEDS.values()]
+    priority = []
+    for i in range(max((len(lst) for lst in priority_lists), default=0)):
+        for lst in priority_lists:
+            if i < len(lst):
+                priority.append(lst[i])
+    priority = dedupe(
+        [i for i in priority if AI_PRIORITY_RE.search(i["title"])]
+    )
+
+    general = dedupe(grab_mixed(AI_FEEDS, per_feed=5))
+    return (priority + general)[:limit]
+
+
 def yahoo_quote(symbol):
     try:
         q = urllib.parse.quote(symbol)
@@ -205,27 +251,13 @@ def build_markets():
     if gold is not None:
         lines.append(f"Gold: ${fmt_price(gold)}/oz")
 
-    us = []
-    for sym, label in US_TECH:
-        p = yahoo_quote(sym)
-        us.append(f"{label} {fmt_price(p)}")
-    if any(v != "\u2014" for v in us):
-        lines.append("US Tech: " + " \u00b7 ".join(us))
-
-    cn = []
-    for sym, label in CHINA_TECH:
-        p = yahoo_quote(sym)
-        cn.append(f"{label} {fmt_price(p)}")
-    if any(v != "\u2014" for v in cn):
-        lines.append("China Tech: " + " \u00b7 ".join(cn))
-
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- morning
 def run_morning():
     data = {name: grab(url) for name, url in FEEDS.items()}
-    ai = grab_mixed(AI_FEEDS)
+    ai = grab_ai()
 
     weather = None
     try:
@@ -243,8 +275,8 @@ def run_morning():
     except Exception:
         weather = None
 
-    local = data.get("Davao Today", [])
-    national_all = [i for name, items in data.items() if name != "Davao Today" for i in items]
+    local = local_headlines(data)
+    national_all = [i for name, items in data.items() if name not in LOCAL_FEEDS for i in items]
     pol = [i for i in national_all if POL_RE.search(i["title"])]
     pol_titles = {i["title"] for i in pol}
     national = [i for i in national_all if i["title"] not in pol_titles]
@@ -277,9 +309,9 @@ def run_morning():
 
     msg += "\n\n<b>POLITICS</b>\n" + block(pol, 3, "No major political headlines today.")
     msg += "\n\n<b>NATIONAL</b>\n" + block(national, 4, "No major national headlines today.")
-    msg += "\n\n<b>AI NEWS</b>\n" + block(ai, 3, "No major AI headlines today.")
+    msg += "\n\n<b>AI NEWS</b>\n" + block(ai, 4, "No major AI headlines today.")
     msg += "\n\n<b>LOCAL \u2014 DAVAO</b>\n" + block(local, 3, "No local headlines today.")
-    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, Hacker News, MIT Technology Review, Medium</i>"
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, MindaNews, Hacker News, MIT Technology Review, Medium, Google News (priority AI topics)</i>"
 
     if len(msg) > 4000:
         msg = msg[:3990] + "\u2026"
@@ -385,7 +417,7 @@ def run_nba():
 # ---------------------------------------------------------------- sunday digest
 def run_sunday():
     data = {name: grab(url) for name, url in FEEDS.items()}
-    ai = grab_mixed(AI_FEEDS)
+    ai = grab_ai()
 
     # Weekend / next-days weather outlook
     outlook = None
@@ -403,8 +435,8 @@ def run_sunday():
     except Exception:
         outlook = None
 
-    local = data.get("Davao Today", [])
-    national_all = [i for name, items in data.items() if name != "Davao Today" for i in items]
+    local = local_headlines(data)
+    national_all = [i for name, items in data.items() if name not in LOCAL_FEEDS for i in items]
     pol = [i for i in national_all if POL_RE.search(i["title"])]
     pol_titles = {i["title"] for i in pol}
     national = [i for i in national_all if i["title"] not in pol_titles]
@@ -450,7 +482,7 @@ def run_sunday():
 
     msg += "\n\n<b>TOP STORIES THIS WEEK</b>\n" + block(top_pool, 9, "No major stories this week.")
     msg += "\n\n<b>WORTH A READ</b>\n" + block(reads_pool, 3, "Nothing long-form this week.")
-    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, Hacker News, MIT Technology Review, Medium</i>"
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, MindaNews, Hacker News, MIT Technology Review, Medium, Google News (priority AI topics)</i>"
 
     if len(msg) > 4000:
         msg = msg[:3990] + "\u2026"
