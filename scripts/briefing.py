@@ -37,10 +37,9 @@ FEEDS = {
 }
 
 AI_FEEDS = {
-    "TechCrunch AI": "https://techcrunch.com/category/artificial-intelligence/feed/",
-    "VentureBeat AI": "https://venturebeat.com/category/ai/feed/",
-    "MIT Tech Review AI": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
-    "The Verge AI": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+    "Hacker News": "https://news.ycombinator.com/rss",
+    "MIT Technology Review": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+    "Medium AI": "https://medium.com/feed/tag/artificial-intelligence",
 }
 
 # Markets ticker configuration
@@ -143,6 +142,17 @@ def grab(url):
         return []
 
 
+def grab_mixed(feeds, per_feed=3):
+    """Round-robin items across feeds so every source gets a turn in the list."""
+    lists = [grab(url) for url in feeds.values()]
+    out = []
+    for i in range(per_feed):
+        for items in lists:
+            if i < len(items):
+                out.append(items[i])
+    return out
+
+
 def yahoo_quote(symbol):
     try:
         q = urllib.parse.quote(symbol)
@@ -215,7 +225,7 @@ def build_markets():
 # ---------------------------------------------------------------- morning
 def run_morning():
     data = {name: grab(url) for name, url in FEEDS.items()}
-    ai = [i for name, url in AI_FEEDS.items() for i in grab(url)]
+    ai = grab_mixed(AI_FEEDS)
 
     weather = None
     try:
@@ -269,7 +279,7 @@ def run_morning():
     msg += "\n\n<b>NATIONAL</b>\n" + block(national, 4, "No major national headlines today.")
     msg += "\n\n<b>AI NEWS</b>\n" + block(ai, 3, "No major AI headlines today.")
     msg += "\n\n<b>LOCAL \u2014 DAVAO</b>\n" + block(local, 3, "No local headlines today.")
-    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch, VentureBeat, MIT Tech Review, The Verge</i>"
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, Hacker News, MIT Technology Review, Medium</i>"
 
     if len(msg) > 4000:
         msg = msg[:3990] + "\u2026"
@@ -290,6 +300,28 @@ def load_state():
 def save_state(ids):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(sorted(ids)[-300:], f)
+
+
+NBA_STATS = {"points": "p", "rebounds": "r", "assists": "a"}
+
+
+def nba_leaders(competitor):
+    """Compact stat-leader line for one team, e.g. 'Alperen Sengun 35p 12r 8a'."""
+    order, by_name = [], {}
+    for cat in competitor.get("leaders") or []:
+        key = cat.get("name")
+        if key not in NBA_STATS:
+            continue
+        top = (cat.get("leaders") or [{}])[0]
+        name = (top.get("athlete") or {}).get("displayName") or ""
+        val = top.get("displayValue") or ""
+        if not name or not val:
+            continue
+        if name not in by_name:
+            by_name[name] = []
+            order.append(name)
+        by_name[name].append(f"{val}{NBA_STATS[key]}")
+    return " \u00b7 ".join(f"{esc(n)} {' '.join(by_name[n])}" for n in order[:2])
 
 
 def run_nba():
@@ -325,13 +357,20 @@ def run_nba():
         winner, loser = (away, home) if a > h else (home, away)
         ot = ""
         if re.search(r"OT", status.get("name", ""), re.I):
-            ot = " (" + status.get("name", "").replace("STATUS_", "") + ")"
+            ot = " (OT)"
         link = (e.get("links") or [{}])[0].get("href", "")
         text = (
             f"\U0001F3C0 <b>FINAL{ot}</b>\n"
             f"{esc(winner['team']['displayName'])} <b>{winner['score']}</b> \u2014 "
-            f"{esc(loser['team']['displayName'])} {loser['score']}\n{link}"
+            f"{esc(loser['team']['displayName'])} {loser['score']}\n"
         )
+        for side in (winner, loser):
+            stats = nba_leaders(side)
+            if stats:
+                team = side.get("team") or {}
+                abbr = team.get("abbreviation") or team.get("shortDisplayName") or ""
+                text += f"{esc(abbr)}: {stats}\n"
+        text += link
         finals.append((e["id"], text))
         sent.add(e["id"])
 
@@ -346,7 +385,7 @@ def run_nba():
 # ---------------------------------------------------------------- sunday digest
 def run_sunday():
     data = {name: grab(url) for name, url in FEEDS.items()}
-    ai = [i for name, url in AI_FEEDS.items() for i in grab(url)]
+    ai = grab_mixed(AI_FEEDS)
 
     # Weekend / next-days weather outlook
     outlook = None
@@ -411,7 +450,7 @@ def run_sunday():
 
     msg += "\n\n<b>TOP STORIES THIS WEEK</b>\n" + block(top_pool, 9, "No major stories this week.")
     msg += "\n\n<b>WORTH A READ</b>\n" + block(reads_pool, 3, "Nothing long-form this week.")
-    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, TechCrunch, VentureBeat, MIT Tech Review, The Verge</i>"
+    msg += "\n\n<i>Sources: Rappler, Inquirer, Interaksyon, Davao Today, Hacker News, MIT Technology Review, Medium</i>"
 
     if len(msg) > 4000:
         msg = msg[:3990] + "\u2026"
