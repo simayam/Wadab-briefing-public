@@ -2,8 +2,9 @@ name: Sunday Digest
 
 on:
   schedule:
-    # 00:00 UTC Sunday = 8:00 AM PHT (Asia/Manila, UTC+8)
-    - cron: "0 0 * * 0"
+    # 00:23 UTC Sunday = 8:23 AM PHT (Asia/Manila, UTC+8).
+    # Offset from minute 0: GitHub delays/drops schedules queued on the hour.
+    - cron: "23 0 * * 0"
   workflow_dispatch: {}
 
 jobs:
